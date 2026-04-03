@@ -1,5 +1,6 @@
 package com.flowstate.execution;
 
+import com.flowstate.execution.observer.ExecutionListener;
 import com.flowstate.model.Connection;
 import com.flowstate.model.NodeType;
 import com.flowstate.model.Workflow;
@@ -17,8 +18,16 @@ public class ExecutionEngine {
 
     private static final Logger log = LoggerFactory.getLogger(ExecutionEngine.class);
 
+    private final List<ExecutionListener> listeners;
+
+    public ExecutionEngine(List<ExecutionListener> listeners) {
+        this.listeners = listeners != null ? listeners : Collections.emptyList();
+    }
+
     public ExecutionResult execute(Workflow workflow, WorkflowContext context) {
         log.info("Starting execution of workflow id={}", workflow.getId());
+        
+        listeners.forEach(l -> l.onWorkflowStarted(workflow.getId()));
 
         ExecutionResult.Builder resultBuilder = ExecutionResult.builder(workflow.getId());
 
@@ -35,17 +44,22 @@ public class ExecutionEngine {
 
         if (triggers.isEmpty()) {
             log.warn("Workflow id={} has no TRIGGER nodes — nothing to execute", workflow.getId());
-            return resultBuilder.failed("No TRIGGER node found in workflow.").build();
+            ExecutionResult failedResult = resultBuilder.failed("No TRIGGER node found in workflow.").build();
+            listeners.forEach(l -> l.onWorkflowCompleted(workflow.getId(), false));
+            return failedResult;
         }
 
         Set<String> visited = new LinkedHashSet<>();
 
         for (INode trigger : triggers) {
-            traverseBFS(trigger, nodeMap, adjacency, context, resultBuilder, visited);
+            traverseBFS(trigger, nodeMap, adjacency, context, resultBuilder, visited, workflow.getId());
         }
 
         ExecutionResult result = resultBuilder.build();
         log.info("Finished execution of workflow id={} success={}", workflow.getId(), result.isSuccess());
+        
+        listeners.forEach(l -> l.onWorkflowCompleted(workflow.getId(), result.isSuccess()));
+        
         return result;
     }
 
@@ -55,7 +69,8 @@ public class ExecutionEngine {
             Map<String, List<Connection>> adjacency,
             WorkflowContext context,
             ExecutionResult.Builder resultBuilder,
-            Set<String> visited) {
+            Set<String> visited,
+            String workflowId) {
 
         Queue<INode> queue = new ArrayDeque<>();
         queue.add(startNode);
@@ -73,6 +88,8 @@ public class ExecutionEngine {
             NodeCommand command = new NodeCommandImpl(current, context);
             NodeResult nodeResult = executeCommand(command);
             resultBuilder.addNodeResult(nodeId, nodeResult);
+
+            listeners.forEach(l -> l.onNodeExecuted(workflowId, current, nodeResult));
 
             if (!nodeResult.isSuccess()) {
                 log.error("Node id={} failed: {}", nodeId, nodeResult.getMessage());
@@ -101,8 +118,7 @@ public class ExecutionEngine {
                 .toList();
 
         if (matched.isEmpty()) {
-            log.debug("Node id={} LOGIC result '{}' matched no condition — following all edges", node.getId(),
-                    conditionLabel);
+            log.debug("Node id={} LOGIC result '{}' matched no condition — following all edges", node.getId(), conditionLabel);
             return outgoing;
         }
         log.debug("Node id={} LOGIC result '{}' matched {} edge(s)", node.getId(), conditionLabel, matched.size());
@@ -135,3 +151,4 @@ public class ExecutionEngine {
         return map;
     }
 }
+
