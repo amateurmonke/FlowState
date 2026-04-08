@@ -22,7 +22,10 @@ public class IfElseLogicNode implements INode {
     // outcome.
     @Override
     public NodeResult execute(WorkflowContext context) {
-        String variable = (String) config.get("variable");
+        // Accept either "field" or "variable" as the context key name
+        String variable = config.containsKey("field")
+                ? (String) config.get("field")
+                : (String) config.get("variable");
         String operator = (String) config.get("operator");
         Object targetValue = config.get("value");
 

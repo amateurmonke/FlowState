@@ -105,6 +105,32 @@ public class ViewController {
         return "redirect:/ui/workflows/" + id;
     }
 
+    // ── Delete workflow ───────────────────────────────────────────────────────
+
+    @PostMapping("/ui/workflows/{id}/delete")
+    public String deleteWorkflow(@PathVariable String id, RedirectAttributes ra) {
+        try {
+            workflowService.deleteWorkflow(id);
+        } catch (Exception e) {
+            ra.addFlashAttribute("error", e.getMessage());
+        }
+        return "redirect:/";
+    }
+
+    // ── Delete node ───────────────────────────────────────────────────────────
+
+    @PostMapping("/ui/workflows/{id}/nodes/{nodeId}/delete")
+    public String deleteNode(@PathVariable String id,
+                             @PathVariable String nodeId,
+                             RedirectAttributes ra) {
+        try {
+            workflowService.deleteNode(id, nodeId);
+        } catch (Exception e) {
+            ra.addFlashAttribute("error", "Delete node failed: " + e.getMessage());
+        }
+        return "redirect:/ui/workflows/" + id;
+    }
+
     // ── Run page ──────────────────────────────────────────────────────────────
 
     @GetMapping("/ui/workflows/{id}/run")
