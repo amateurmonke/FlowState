@@ -27,6 +27,10 @@ public class WorkflowService {
         this.nodeFactory = nodeFactory;
     }
 
+    public java.util.Collection<Workflow> getAllWorkflows() {
+        return store.values();
+    }
+
     public Workflow createWorkflow(CreateWorkflowRequest request) {
         String id = UUID.randomUUID().toString();
         Workflow workflow = new Workflow(id, request.getName());

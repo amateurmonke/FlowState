@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org" lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <title>FlowState</title>
+  <style th:replace="~{fragments/style :: css}"></style>
+</head>
+<body>
+
+<header>
+  <a href="/" class="brand">FlowState</a>
+</header>
+
+<main>
+  <h1>Workflows</h1>
+
+  <div th:if="${error}" class="alert alert-error" th:text="${error}"></div>
+
+  <section class="card">
+    <h2>Create Workflow</h2>
+    <form method="post" action="/ui/workflows" class="inline-form">
+      <input type="text" name="name" placeholder="Workflow name" required/>
+      <button type="submit">Create</button>
+    </form>
+  </section>
+
+  <section class="card">
+    <h2>All Workflows</h2>
+    <p th:if="${#lists.isEmpty(workflows)}" class="muted">No workflows yet. Create one above.</p>
+    <table th:if="${!#lists.isEmpty(workflows)}">
+      <thead>
+        <tr><th>Name</th><th>ID</th><th></th></tr>
+      </thead>
+      <tbody>
+        <tr th:each="wf : ${workflows}">
+          <td th:text="${wf.name}"></td>
+          <td class="muted small" th:text="${wf.id}"></td>
+          <td>
+            <a th:href="@{/ui/workflows/{id}(id=${wf.id})}">View</a>
+            &nbsp;
+            <a th:href="@{/ui/workflows/{id}/run(id=${wf.id})}">Run</a>
+          </td>
+        </tr>
+      </tbody>
+    </table>
+  </section>
+</main>
+
+</body>
+</html>
