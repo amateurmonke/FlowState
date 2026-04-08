@@ -27,12 +27,19 @@
     <p th:if="${#lists.isEmpty(workflow.nodes)}" class="muted">No nodes yet.</p>
     <table th:if="${!#lists.isEmpty(workflow.nodes)}">
       <thead>
-        <tr><th>ID</th><th>Type</th></tr>
+        <tr><th>ID</th><th>Type</th><th></th></tr>
       </thead>
       <tbody>
         <tr th:each="node : ${workflow.nodes}">
           <td th:text="${node.id}"></td>
           <td><span th:text="${node.type}" th:class="'badge badge-' + ${node.type}"></span></td>
+          <td>
+            <form th:action="@{/ui/workflows/{wfId}/nodes/{nodeId}/delete(wfId=${workflow.id},nodeId=${node.id})}"
+                  method="post" style="display:inline"
+                  onsubmit="return confirm('Delete node \'' + /*[[${node.id}]]*/ '' + '\'?')">
+              <button type="submit" class="btn-danger">Delete</button>
+            </form>
+          </td>
         </tr>
       </tbody>
     </table>

@@ -39,6 +39,12 @@
             <a th:href="@{/ui/workflows/{id}(id=${wf.id})}">View</a>
             &nbsp;
             <a th:href="@{/ui/workflows/{id}/run(id=${wf.id})}">Run</a>
+            &nbsp;
+            <form th:action="@{/ui/workflows/{id}/delete(id=${wf.id})}" method="post"
+                  style="display:inline"
+                  onsubmit="return confirm('Delete workflow \'' + /*[[${wf.name}]]*/ '' + '\'?')">
+              <button type="submit" class="btn-danger">Delete</button>
+            </form>
           </td>
         </tr>
       </tbody>

@@ -112,17 +112,21 @@ public class ExecutionEngine {
             return outgoing;
         }
 
+        // If no outgoing edge has a label, treat them all as unconditional
+        boolean anyLabeled = outgoing.stream()
+                .anyMatch(c -> c.getConditionLabel() != null && !c.getConditionLabel().isBlank());
+        if (!anyLabeled) {
+            return outgoing;
+        }
+
+        // Only follow edges whose label matches the node's result message
         String conditionLabel = result.getMessage();
         List<Connection> matched = outgoing.stream()
                 .filter(c -> conditionLabel != null && conditionLabel.equalsIgnoreCase(c.getConditionLabel()))
                 .toList();
 
-        if (matched.isEmpty()) {
-            log.debug("Node id={} LOGIC result '{}' matched no condition — following all edges", node.getId(), conditionLabel);
-            return outgoing;
-        }
         log.debug("Node id={} LOGIC result '{}' matched {} edge(s)", node.getId(), conditionLabel, matched.size());
-        return matched;
+        return matched; // empty list = no further traversal on this branch
     }
 
     private NodeResult executeCommand(NodeCommand command) {
