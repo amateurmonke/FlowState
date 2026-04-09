@@ -1,50 +1,46 @@
 package com.flowstate.controller;
 
-import com.flowstate.dto.AddConnectionRequest;
-import com.flowstate.dto.AddNodeRequest;
-import com.flowstate.dto.CreateWorkflowRequest;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.flowstate.execution.ExecutionResult;
 import com.flowstate.model.Workflow;
 import com.flowstate.service.WorkflowService;
-import org.springframework.http.HttpStatus;
-import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.List;
+import java.util.Map;
+
+/**
+ * REST API controller for workflow CRUD and execution.
+ */
 @RestController
-@RequestMapping("/workflows")
+@RequestMapping("/api/workflows")
 public class WorkflowController {
 
-    private final WorkflowService workflowService;
+    private final WorkflowService service;
+    private final ObjectMapper objectMapper;
 
-    public WorkflowController(WorkflowService workflowService) {
-        this.workflowService = workflowService;
+    public WorkflowController(WorkflowService service, ObjectMapper objectMapper) {
+        this.service = service;
+        this.objectMapper = objectMapper;
     }
 
-    @PostMapping
-    public ResponseEntity<Workflow> createWorkflow(@RequestBody CreateWorkflowRequest request) {
-        Workflow workflow = workflowService.createWorkflow(request);
-        return ResponseEntity.status(HttpStatus.CREATED).body(workflow);
-    }
+    @GetMapping
+    public List<Workflow> list() { return service.findAll(); }
 
     @GetMapping("/{id}")
-    public ResponseEntity<Workflow> getWorkflow(@PathVariable String id) {
-        Workflow workflow = workflowService.getWorkflow(id);
-        return ResponseEntity.ok(workflow);
+    public Workflow get(@PathVariable String id) { return service.findById(id); }
+
+    @PostMapping
+    public Workflow create(@RequestBody Map<String, Object> body) throws Exception {
+        String id = (String) body.get("id");
+        String name = (String) body.get("name");
+        String definition = objectMapper.writeValueAsString(body.get("definition"));
+        return service.save(new Workflow(id, name, definition));
     }
 
-    @PostMapping("/{id}/nodes")
-    public ResponseEntity<Workflow> addNode(@PathVariable String id, @RequestBody AddNodeRequest request) {
-        Workflow workflow = workflowService.addNode(id, request);
-        return ResponseEntity.ok(workflow);
-    }
+    @PostMapping("/{id}/run")
+    public ExecutionResult run(@PathVariable String id) { return service.execute(id); }
 
-    @PostMapping("/{id}/connections")
-    public ResponseEntity<Workflow> addConnection(@PathVariable String id, @RequestBody AddConnectionRequest request) {
-        Workflow workflow = workflowService.addConnection(id, request);
-        return ResponseEntity.ok(workflow);
-    }
-
-    @ExceptionHandler(IllegalArgumentException.class)
-    public ResponseEntity<String> handleBadRequest(IllegalArgumentException ex) {
-        return ResponseEntity.badRequest().body(ex.getMessage());
-    }
+    @DeleteMapping("/{id}")
+    public void delete(@PathVariable String id) { service.delete(id); }
 }

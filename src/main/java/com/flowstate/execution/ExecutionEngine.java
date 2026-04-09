@@ -1,158 +1,93 @@
 package com.flowstate.execution;
 
-import com.flowstate.execution.observer.ExecutionListener;
-import com.flowstate.model.Connection;
-import com.flowstate.model.NodeType;
-import com.flowstate.model.Workflow;
+import com.flowstate.factory.StepFactory;
+import com.flowstate.model.StepDefinition;
+import com.flowstate.model.StepResult;
 import com.flowstate.model.WorkflowContext;
-import com.flowstate.node.INode;
-import com.flowstate.node.NodeResult;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import com.flowstate.step.Step;
 import org.springframework.stereotype.Component;
 
 import java.util.*;
 
+/**
+ * DAG-based execution engine.
+ *
+ * Parses step definitions into a Directed Acyclic Graph, performs a
+ * topological sort (Kahn's algorithm), and executes steps in dependency order.
+ * Each step shares a {@link WorkflowContext} for data passing.
+ *
+ * GRASP Controller: acts as the coordinator for the entire execution flow.
+ * GRASP High Cohesion: only orchestrates — delegates actual work to Steps.
+ */
 @Component
 public class ExecutionEngine {
 
-    private static final Logger log = LoggerFactory.getLogger(ExecutionEngine.class);
-
+    private final StepFactory factory;
     private final List<ExecutionListener> listeners;
 
-    public ExecutionEngine(List<ExecutionListener> listeners) {
-        this.listeners = listeners != null ? listeners : Collections.emptyList();
+    public ExecutionEngine(StepFactory factory, List<ExecutionListener> listeners) {
+        this.factory = factory;
+        this.listeners = listeners != null ? listeners : List.of();
     }
 
-    public ExecutionResult execute(Workflow workflow, WorkflowContext context) {
-        log.info("Starting execution of workflow id={}", workflow.getId());
-        
-        listeners.forEach(l -> l.onWorkflowStarted(workflow.getId()));
+    public ExecutionResult execute(String workflowId, Map<String, Object> input, List<StepDefinition> steps) {
+        // Seed shared context with input values
+        WorkflowContext context = new WorkflowContext();
+        input.forEach(context::set);
 
-        ExecutionResult.Builder resultBuilder = ExecutionResult.builder(workflow.getId());
+        List<StepDefinition> sorted = topologicalSort(steps);
+        ExecutionResult.Builder result = ExecutionResult.builder(workflowId);
 
-        // Build adjacency lookup: sourceNodeId → list of outgoing connections
-        Map<String, List<Connection>> adjacency = buildAdjacency(workflow);
+        listeners.forEach(l -> l.onWorkflowStarted(workflowId));
 
-        // Build node lookup: nodeId → INode
-        Map<String, INode> nodeMap = buildNodeMap(workflow);
+        for (StepDefinition def : sorted) {
+            Step step = factory.create(def.getAction());
+            StepResult sr = step.execute(context, def.getConfig());
+            result.addStepResult(def.getName(), sr);
+            listeners.forEach(l -> l.onStepExecuted(workflowId, def.getName(), sr));
 
-        // Entry points are all TRIGGER-type nodes
-        List<INode> triggers = workflow.getNodes().stream()
-                .filter(n -> n.getType() == NodeType.TRIGGER)
-                .toList();
-
-        if (triggers.isEmpty()) {
-            log.warn("Workflow id={} has no TRIGGER nodes — nothing to execute", workflow.getId());
-            ExecutionResult failedResult = resultBuilder.failed("No TRIGGER node found in workflow.").build();
-            listeners.forEach(l -> l.onWorkflowCompleted(workflow.getId(), false));
-            return failedResult;
+            if (!sr.success()) break; // stop pipeline on failure
         }
 
-        Set<String> visited = new LinkedHashSet<>();
-
-        for (INode trigger : triggers) {
-            traverseBFS(trigger, nodeMap, adjacency, context, resultBuilder, visited, workflow.getId());
-        }
-
-        ExecutionResult result = resultBuilder.build();
-        log.info("Finished execution of workflow id={} success={}", workflow.getId(), result.isSuccess());
-        
-        listeners.forEach(l -> l.onWorkflowCompleted(workflow.getId(), result.isSuccess()));
-        
-        return result;
+        ExecutionResult er = result.build();
+        listeners.forEach(l -> l.onWorkflowCompleted(workflowId, er.isSuccess()));
+        return er;
     }
 
-    private void traverseBFS(
-            INode startNode,
-            Map<String, INode> nodeMap,
-            Map<String, List<Connection>> adjacency,
-            WorkflowContext context,
-            ExecutionResult.Builder resultBuilder,
-            Set<String> visited,
-            String workflowId) {
+    /**
+     * Kahn's algorithm — BFS topological sort respecting depends_on edges.
+     */
+    private List<StepDefinition> topologicalSort(List<StepDefinition> steps) {
+        Map<String, StepDefinition> byName = new LinkedHashMap<>();
+        Map<String, Integer> inDegree = new LinkedHashMap<>();
+        Map<String, List<String>> dependents = new HashMap<>();
 
-        Queue<INode> queue = new ArrayDeque<>();
-        queue.add(startNode);
+        for (StepDefinition s : steps) {
+            byName.put(s.getName(), s);
+            inDegree.put(s.getName(), s.getDependsOn().size());
+            for (String dep : s.getDependsOn()) {
+                dependents.computeIfAbsent(dep, k -> new ArrayList<>()).add(s.getName());
+            }
+        }
 
+        Queue<String> queue = new ArrayDeque<>();
+        for (var entry : inDegree.entrySet()) {
+            if (entry.getValue() == 0) queue.add(entry.getKey());
+        }
+
+        List<StepDefinition> sorted = new ArrayList<>();
         while (!queue.isEmpty()) {
-            INode current = queue.poll();
-            String nodeId = current.getId();
-
-            if (visited.contains(nodeId)) {
-                log.debug("Skipping already-visited node id={}", nodeId);
-                continue;
-            }
-            visited.add(nodeId);
-
-            NodeCommand command = new NodeCommandImpl(current, context);
-            NodeResult nodeResult = executeCommand(command);
-            resultBuilder.addNodeResult(nodeId, nodeResult);
-
-            listeners.forEach(l -> l.onNodeExecuted(workflowId, current, nodeResult));
-
-            if (!nodeResult.isSuccess()) {
-                log.error("Node id={} failed: {}", nodeId, nodeResult.getMessage());
-            }
-
-            List<Connection> outgoing = adjacency.getOrDefault(nodeId, Collections.emptyList());
-            List<Connection> chosen = chooseConnections(current, nodeResult, outgoing);
-
-            for (Connection conn : chosen) {
-                INode nextNode = nodeMap.get(conn.getTargetNodeId());
-                if (nextNode != null && !visited.contains(nextNode.getId())) {
-                    queue.add(nextNode);
-                }
+            String name = queue.poll();
+            sorted.add(byName.get(name));
+            for (String dep : dependents.getOrDefault(name, List.of())) {
+                inDegree.merge(dep, -1, Integer::sum);
+                if (inDegree.get(dep) == 0) queue.add(dep);
             }
         }
-    }
 
-    private List<Connection> chooseConnections(INode node, NodeResult result, List<Connection> outgoing) {
-        if (node.getType() != NodeType.LOGIC || outgoing.isEmpty()) {
-            return outgoing;
+        if (sorted.size() != steps.size()) {
+            throw new IllegalArgumentException("Cycle detected in workflow DAG");
         }
-
-        // If no outgoing edge has a label, treat them all as unconditional
-        boolean anyLabeled = outgoing.stream()
-                .anyMatch(c -> c.getConditionLabel() != null && !c.getConditionLabel().isBlank());
-        if (!anyLabeled) {
-            return outgoing;
-        }
-
-        // Only follow edges whose label matches the node's result message
-        String conditionLabel = result.getMessage();
-        List<Connection> matched = outgoing.stream()
-                .filter(c -> conditionLabel != null && conditionLabel.equalsIgnoreCase(c.getConditionLabel()))
-                .toList();
-
-        log.debug("Node id={} LOGIC result '{}' matched {} edge(s)", node.getId(), conditionLabel, matched.size());
-        return matched; // empty list = no further traversal on this branch
-    }
-
-    private NodeResult executeCommand(NodeCommand command) {
-        try {
-            log.debug("Executing node id={}", command.getNodeId());
-            return command.execute();
-        } catch (Exception ex) {
-            log.error("Unexpected error executing node id={}: {}", command.getNodeId(), ex.getMessage(), ex);
-            return new NodeResult(false, "Unexpected error: " + ex.getMessage());
-        }
-    }
-
-    private Map<String, List<Connection>> buildAdjacency(Workflow workflow) {
-        Map<String, List<Connection>> map = new HashMap<>();
-        for (Connection conn : workflow.getConnections()) {
-            map.computeIfAbsent(conn.getSourceNodeId(), k -> new ArrayList<>()).add(conn);
-        }
-        return map;
-    }
-
-    private Map<String, INode> buildNodeMap(Workflow workflow) {
-        Map<String, INode> map = new HashMap<>();
-        for (INode node : workflow.getNodes()) {
-            map.put(node.getId(), node);
-        }
-        return map;
+        return sorted;
     }
 }
-

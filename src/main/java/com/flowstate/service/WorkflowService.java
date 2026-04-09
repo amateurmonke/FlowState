@@ -1,137 +1,67 @@
 package com.flowstate.service;
 
-import com.flowstate.dto.AddConnectionRequest;
-import com.flowstate.dto.AddNodeRequest;
-import com.flowstate.dto.CreateWorkflowRequest;
-import com.flowstate.factory.NodeFactory;
-import com.flowstate.model.Connection;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.flowstate.execution.ExecutionEngine;
+import com.flowstate.execution.ExecutionResult;
+import com.flowstate.model.StepDefinition;
+import com.flowstate.model.StepResult;
 import com.flowstate.model.Workflow;
-import com.flowstate.model.WorkflowNode;
-import com.flowstate.node.INode;
 import com.flowstate.repository.WorkflowRepository;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.util.Collection;
-import java.util.UUID;
+import java.util.List;
+import java.util.Map;
 
+/**
+ * Business logic for workflow CRUD and execution.
+ *
+ * GRASP Controller: coordinates between the web layer and domain objects.
+ */
 @Service
 @Transactional
 public class WorkflowService {
 
-    private static final Logger log = LoggerFactory.getLogger(WorkflowService.class);
+    private final WorkflowRepository repository;
+    private final ExecutionEngine engine;
+    private final ObjectMapper objectMapper;
 
-    private final NodeFactory nodeFactory;
-    private final WorkflowRepository workflowRepository;
-
-    public WorkflowService(NodeFactory nodeFactory, WorkflowRepository workflowRepository) {
-        this.nodeFactory = nodeFactory;
-        this.workflowRepository = workflowRepository;
-    }
-
-    // ── Queries ───────────────────────────────────────────────────────────────
-
-    @Transactional(readOnly = true)
-    public Collection<Workflow> getAllWorkflows() {
-        return workflowRepository.findAll()
-                .stream()
-                .map(this::reconstructNodes)
-                .toList();
+    public WorkflowService(WorkflowRepository repository, ExecutionEngine engine, ObjectMapper objectMapper) {
+        this.repository = repository;
+        this.engine = engine;
+        this.objectMapper = objectMapper;
     }
 
     @Transactional(readOnly = true)
-    public Workflow getWorkflow(String workflowId) {
-        Workflow workflow = workflowRepository.findById(workflowId)
-                .orElseThrow(() -> new IllegalArgumentException("Workflow not found: " + workflowId));
-        return reconstructNodes(workflow);
+    public List<Workflow> findAll() { return repository.findAll(); }
+
+    @Transactional(readOnly = true)
+    public Workflow findById(String id) {
+        return repository.findById(id)
+                .orElseThrow(() -> new IllegalArgumentException("Workflow not found: " + id));
     }
 
-    // ── Commands ──────────────────────────────────────────────────────────────
+    public Workflow save(Workflow workflow) { return repository.save(workflow); }
 
-    public Workflow createWorkflow(CreateWorkflowRequest request) {
-        String id = UUID.randomUUID().toString();
-        Workflow workflow = new Workflow(id, request.getName());
-        workflowRepository.save(workflow);
-        log.info("Created workflow id={} name={}", id, request.getName());
-        return workflow;
-    }
-
-    public Workflow addNode(String workflowId, AddNodeRequest request) {
-        Workflow workflow = workflowRepository.findById(workflowId)
-                .orElseThrow(() -> new IllegalArgumentException("Workflow not found: " + workflowId));
-
-        // Persist node metadata
-        WorkflowNode wn = new WorkflowNode(request.getNodeId(), request.getType(), request.getConfig());
-        workflow.addWorkflowNode(wn);
-        workflowRepository.save(workflow);
-
-        log.info("Added node id={} type={} to workflow id={}", request.getNodeId(), request.getType(), workflowId);
-        return reconstructNodes(workflow);
-    }
-
-    public Workflow addConnection(String workflowId, AddConnectionRequest request) {
-        Workflow workflow = workflowRepository.findById(workflowId)
-                .orElseThrow(() -> new IllegalArgumentException("Workflow not found: " + workflowId));
-
-        if (!workflow.hasNode(request.getSourceNodeId())) {
-            throw new IllegalArgumentException("Source node not found: " + request.getSourceNodeId());
-        }
-        if (!workflow.hasNode(request.getTargetNodeId())) {
-            throw new IllegalArgumentException("Target node not found: " + request.getTargetNodeId());
-        }
-
-        Connection connection = new Connection(
-                request.getSourceNodeId(),
-                request.getTargetNodeId(),
-                request.getConditionLabel()
-        );
-        workflow.addConnection(connection);
-        workflowRepository.save(workflow);
-
-        log.info("Added connection {}→{} in workflow id={}", request.getSourceNodeId(), request.getTargetNodeId(), workflowId);
-        return reconstructNodes(workflow);
-    }
-
-    // ── Deletes ───────────────────────────────────────────────────────────────
-
-    public void deleteWorkflow(String workflowId) {
-        if (!workflowRepository.existsById(workflowId)) {
-            throw new IllegalArgumentException("Workflow not found: " + workflowId);
-        }
-        workflowRepository.deleteById(workflowId);
-        log.info("Deleted workflow id={}", workflowId);
-    }
-
-    public void deleteNode(String workflowId, String nodeId) {
-        Workflow workflow = workflowRepository.findById(workflowId)
-                .orElseThrow(() -> new IllegalArgumentException("Workflow not found: " + workflowId));
-
-        boolean removed = workflow.getWorkflowNodes().removeIf(n -> n.getNodeId().equals(nodeId));
-        if (!removed) {
-            throw new IllegalArgumentException("Node not found: " + nodeId);
-        }
-        // Remove any connections that reference this node
-        workflow.getConnections().removeIf(c ->
-                c.getSourceNodeId().equals(nodeId) || c.getTargetNodeId().equals(nodeId));
-
-        workflowRepository.save(workflow);
-        log.info("Deleted node id={} from workflow id={}", nodeId, workflowId);
-    }
-
-    // ── Helpers ───────────────────────────────────────────────────────────────
+    public void delete(String id) { repository.deleteById(id); }
 
     /**
-     * Rebuilds the transient {@code List<INode>} from the persistent
-     * {@code WorkflowNode} records using the NodeFactory.
-     * This keeps the execution engine agnostic of persistence.
+     * Parses the workflow JSON definition and executes the DAG pipeline.
      */
-    private Workflow reconstructNodes(Workflow workflow) {
-        for (WorkflowNode wn : workflow.getWorkflowNodes()) {
-            INode node = nodeFactory.createNode(wn.getNodeId(), wn.getType(), wn.getConfig());
-            workflow.addNode(node);
+    @SuppressWarnings("unchecked")
+    public ExecutionResult execute(String workflowId) {
+        Workflow workflow = findById(workflowId);
+        try {
+            Map<String, Object> def = objectMapper.readValue(workflow.getDefinition(), Map.class);
+            Map<String, Object> input = (Map<String, Object>) def.getOrDefault("input", Map.of());
+            List<StepDefinition> steps = objectMapper.convertValue(
+                    def.get("steps"), new TypeReference<List<StepDefinition>>() {});
+            return engine.execute(workflowId, input, steps);
+        } catch (Exception e) {
+            return ExecutionResult.builder(workflowId)
+                    .addStepResult("parse", new StepResult(false, "Invalid workflow JSON: " + e.getMessage()))
+                    .build();
         }
-        return workflow;
     }
 }

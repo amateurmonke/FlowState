@@ -2,108 +2,52 @@
 <html xmlns:th="http://www.thymeleaf.org" lang="en">
 <head>
   <meta charset="UTF-8"/>
-  <title th:text="${workflow.name} + ' — FlowState'">Workflow — FlowState</title>
+  <title th:text="${workflow.name}">Workflow</title>
   <style th:replace="~{fragments/style :: css}"></style>
 </head>
 <body>
 
 <header>
   <a href="/" class="brand">FlowState</a>
-  <span class="breadcrumb">/ <span th:text="${workflow.name}"></span></span>
+  <span class="breadcrumb"> / <a href="/">Workflows</a> / <span th:text="${workflow.name}"></span></span>
 </header>
 
 <main>
   <div class="page-title-row">
-    <h1 th:text="${workflow.name}"></h1>
-    <a th:href="@{/ui/workflows/{id}/run(id=${workflow.id})}" class="btn-run">▶ Run</a>
-  </div>
-  <p class="muted small" th:text="'ID: ' + ${workflow.id}"></p>
-
-  <div th:if="${error}" class="alert alert-error" th:text="${error}"></div>
-
-  <!-- Nodes -->
-  <section class="card">
-    <h2>Nodes</h2>
-    <p th:if="${#lists.isEmpty(workflow.nodes)}" class="muted">No nodes yet.</p>
-    <table th:if="${!#lists.isEmpty(workflow.nodes)}">
-      <thead>
-        <tr><th>ID</th><th>Type</th><th></th></tr>
-      </thead>
-      <tbody>
-        <tr th:each="node : ${workflow.nodes}">
-          <td th:text="${node.id}"></td>
-          <td><span th:text="${node.type}" th:class="'badge badge-' + ${node.type}"></span></td>
-          <td>
-            <form th:action="@{/ui/workflows/{wfId}/nodes/{nodeId}/delete(wfId=${workflow.id},nodeId=${node.id})}"
-                  method="post" style="display:inline"
-                  onsubmit="return confirm('Delete node \'' + /*[[${node.id}]]*/ '' + '\'?')">
-              <button type="submit" class="btn-danger">Delete</button>
-            </form>
-          </td>
-        </tr>
-      </tbody>
-    </table>
-
-    <hr/>
-    <h3>Add Node</h3>
-    <form th:action="@{/ui/workflows/{id}/nodes(id=${workflow.id})}" method="post">
-      <div class="form-row">
-        <div class="form-group">
-          <label>Node ID</label>
-          <input type="text" name="nodeId" placeholder="e.g. trigger1" required/>
-        </div>
-        <div class="form-group">
-          <label>Type</label>
-          <select name="type">
-            <option th:each="t : ${nodeTypes}" th:value="${t}" th:text="${t}"></option>
-          </select>
-        </div>
-      </div>
-      <div class="form-group">
-        <label>Config (JSON)</label>
-        <textarea name="config" rows="3" placeholder='e.g. {"actionType":"EMAIL","to":"user@example.com","subject":"Hello"}'>{}</textarea>
-      </div>
-      <button type="submit">Add Node</button>
+    <h1 th:text="${workflow.name}">Workflow</h1>
+    <form th:action="@{/workflows/{id}/run(id=${workflow.id})}" method="post">
+      <button type="submit" class="btn-run">Run Pipeline</button>
     </form>
+  </div>
+
+  <!-- Pipeline Definition -->
+  <section class="card">
+    <h2>Pipeline Definition</h2>
+    <pre style="white-space:pre-wrap; font-size:0.85rem;" th:text="${workflow.definition}"></pre>
   </section>
 
-  <!-- Connections -->
-  <section class="card">
-    <h2>Connections</h2>
-    <p th:if="${#lists.isEmpty(workflow.connections)}" class="muted">No connections yet.</p>
-    <table th:if="${!#lists.isEmpty(workflow.connections)}">
+  <!-- Execution Results (shown after running) -->
+  <section class="card" th:if="${result != null}">
+    <h2>
+      Execution Result:
+      <span th:if="${result.success}" class="badge badge-ok">SUCCESS</span>
+      <span th:unless="${result.success}" class="badge badge-fail">FAILED</span>
+    </h2>
+    <table>
       <thead>
-        <tr><th>Source</th><th></th><th>Target</th><th>Label</th></tr>
+        <tr><th>Step</th><th>Status</th><th>Message</th></tr>
       </thead>
       <tbody>
-        <tr th:each="conn : ${workflow.connections}">
-          <td th:text="${conn.sourceNodeId}"></td>
-          <td class="arrow">→</td>
-          <td th:text="${conn.targetNodeId}"></td>
-          <td class="muted" th:text="${conn.conditionLabel} ?: '—'"></td>
+        <tr th:each="entry : ${result.stepResults}">
+          <td><strong th:text="${entry.key}"></strong></td>
+          <td>
+            <span th:if="${entry.value.success}" class="badge badge-ok">OK</span>
+            <span th:unless="${entry.value.success}" class="badge badge-fail">FAIL</span>
+          </td>
+          <td th:text="${entry.value.message}"></td>
         </tr>
       </tbody>
     </table>
-
-    <hr/>
-    <h3>Add Connection</h3>
-    <form th:action="@{/ui/workflows/{id}/connections(id=${workflow.id})}" method="post">
-      <div class="form-row">
-        <div class="form-group">
-          <label>Source Node ID</label>
-          <input type="text" name="sourceNodeId" placeholder="e.g. trigger1" required/>
-        </div>
-        <div class="form-group">
-          <label>Target Node ID</label>
-          <input type="text" name="targetNodeId" placeholder="e.g. action1" required/>
-        </div>
-        <div class="form-group">
-          <label>Condition Label (optional)</label>
-          <input type="text" name="conditionLabel" placeholder="e.g. True"/>
-        </div>
-      </div>
-      <button type="submit">Add Connection</button>
-    </form>
   </section>
 </main>
 

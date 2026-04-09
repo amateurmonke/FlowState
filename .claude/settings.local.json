@@ -1,0 +1,9 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(rm -rf node/ converter/ dto/ execution/observer/)",
+      "Bash(rm -f model/Connection.java model/NodeType.java model/WorkflowNode.java execution/NodeCommand.java execution/NodeCommandImpl.java factory/NodeFactory.java factory/DefaultNodeFactory.java service/ExecutionService.java controller/ExecutionController.java)",
+      "Bash(rm -f ../../resources/templates/run.html)"
+    ]
+  }
+}
