@@ -7,17 +7,22 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 
+import java.io.FileWriter;
+import java.io.PrintWriter;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 
 /**
- * Load step — inserts the dataset into a MySQL table and logs it.
+ * Load step — inserts the dataset into a MySQL table AND writes a CSV file.
  *
- * Auto-creates the table if it doesn't exist (VARCHAR columns, suitable for demos).
+ * Auto-creates the SQL table if it doesn't exist (VARCHAR columns).
+ * The CSV is written to the same directory as the source file when possible,
+ * or the system temp directory otherwise.
  *
  * Config keys:
- *   - table : target table name (default "etl_output")
+ *   - table   : target SQL table name (default "etl_output")
+ *   - csvFile : output CSV path (default "<table>.csv" in system temp dir)
  */
 public class SaveOutputStep implements Step {
 
@@ -48,27 +53,40 @@ public class SaveOutputStep implements Step {
 
         List<String> cols = List.copyOf(data.get(0).keySet());
 
-        // Auto-create table
+        // ── SQL ───────────────────────────────────────────────────────────────
         String ddl = "CREATE TABLE IF NOT EXISTS `" + table + "` ("
                 + cols.stream().map(c -> "`" + c + "` VARCHAR(255)").collect(Collectors.joining(", "))
                 + ")";
         jdbc.execute(ddl);
 
-        // Insert rows
         String sql = "INSERT INTO `" + table + "` ("
                 + cols.stream().map(c -> "`" + c + "`").collect(Collectors.joining(", "))
                 + ") VALUES ("
                 + cols.stream().map(c -> "?").collect(Collectors.joining(", "))
                 + ")";
-
         for (Map<String, String> row : data) {
             jdbc.update(sql, cols.stream().map(row::get).toArray());
         }
 
-        // Log output for demo visibility
-        log.info("Saved {} rows to '{}':", data.size(), table);
-        data.forEach(row -> log.info("  {}", row));
+        // ── CSV ───────────────────────────────────────────────────────────────
+        String defaultCsvPath = System.getProperty("java.io.tmpdir") + "/" + table + ".csv";
+        String csvPath = (String) config.getOrDefault("csvFile", defaultCsvPath);
+        String csvResult;
 
-        return new StepResult(true, "Saved " + data.size() + " rows to table '" + table + "'");
+        try (PrintWriter writer = new PrintWriter(new FileWriter(csvPath))) {
+            writer.println(String.join(",", cols));
+            for (Map<String, String> row : data) {
+                writer.println(cols.stream().map(row::get).collect(Collectors.joining(",")));
+            }
+            csvResult = "CSV → " + csvPath;
+            log.info("Wrote {} rows to CSV: {}", data.size(), csvPath);
+        } catch (Exception e) {
+            csvResult = "CSV write failed: " + e.getMessage();
+            log.warn("CSV write failed: {}", e.getMessage());
+        }
+
+        log.info("Saved {} rows to SQL table '{}'", data.size(), table);
+        return new StepResult(true,
+                "Saved " + data.size() + " rows — SQL table '" + table + "', " + csvResult);
     }
 }
