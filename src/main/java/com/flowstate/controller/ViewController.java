@@ -56,6 +56,21 @@ public class ViewController {
         return "workflow";
     }
 
+    @PostMapping("/workflows/{id}/edit")
+    public String edit(@PathVariable String id,
+                       @RequestParam String definition,
+                       RedirectAttributes ra) {
+        try {
+            Workflow workflow = service.findById(id);
+            workflow.setDefinition(definition);
+            service.save(workflow);
+            ra.addFlashAttribute("success", "Pipeline saved.");
+        } catch (Exception e) {
+            ra.addFlashAttribute("error", e.getMessage());
+        }
+        return "redirect:/workflows/" + id;
+    }
+
     @PostMapping("/workflows/{id}/delete")
     public String delete(@PathVariable String id) {
         service.delete(id);
