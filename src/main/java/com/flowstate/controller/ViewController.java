@@ -1,180 +1,79 @@
 package com.flowstate.controller;
 
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.flowstate.dto.AddConnectionRequest;
-import com.flowstate.dto.AddNodeRequest;
-import com.flowstate.dto.CreateWorkflowRequest;
-import com.flowstate.execution.ExecutionResult;
-import com.flowstate.model.NodeType;
-import com.flowstate.model.WorkflowContext;
-import com.flowstate.service.ExecutionService;
+import com.flowstate.model.Workflow;
 import com.flowstate.service.WorkflowService;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 
-import java.util.HashMap;
-import java.util.Map;
-
+/**
+ * Thymeleaf UI controller (View layer of MVC).
+ *
+ * Two pages:
+ *   - index.html  → list workflows, create new one (paste JSON definition)
+ *   - workflow.html → view definition, run pipeline, see results
+ */
 @Controller
 public class ViewController {
 
-    private final WorkflowService workflowService;
-    private final ExecutionService executionService;
-    private final ObjectMapper objectMapper = new ObjectMapper();
+    private final WorkflowService service;
 
-    public ViewController(WorkflowService workflowService, ExecutionService executionService) {
-        this.workflowService = workflowService;
-        this.executionService = executionService;
+    public ViewController(WorkflowService service) {
+        this.service = service;
     }
 
-    // ── Home: list all workflows ──────────────────────────────────────────────
-
     @GetMapping("/")
-    public String index(Model model) {
-        model.addAttribute("workflows", workflowService.getAllWorkflows());
+    public String home(Model model) {
+        model.addAttribute("workflows", service.findAll());
         return "index";
     }
 
-    // ── Create workflow ───────────────────────────────────────────────────────
-
-    @PostMapping("/ui/workflows")
-    public String createWorkflow(@RequestParam String name, RedirectAttributes ra) {
+    @PostMapping("/workflows")
+    public String create(@RequestParam String name,
+                          @RequestParam String definition,
+                          RedirectAttributes ra) {
         try {
-            CreateWorkflowRequest req = new CreateWorkflowRequest();
-            req.setName(name);
-            var wf = workflowService.createWorkflow(req);
-            return "redirect:/ui/workflows/" + wf.getId();
+            String id = name.toLowerCase().replaceAll("[^a-z0-9]+", "-");
+            service.save(new Workflow(id, name, definition));
+            return "redirect:/workflows/" + id;
         } catch (Exception e) {
             ra.addFlashAttribute("error", e.getMessage());
             return "redirect:/";
         }
     }
 
-    // ── Workflow detail ───────────────────────────────────────────────────────
-
-    @GetMapping("/ui/workflows/{id}")
-    public String workflowDetail(@PathVariable String id, Model model) {
-        model.addAttribute("workflow", workflowService.getWorkflow(id));
-        model.addAttribute("nodeTypes", NodeType.values());
+    @GetMapping("/workflows/{id}")
+    public String view(@PathVariable String id, Model model) {
+        model.addAttribute("workflow", service.findById(id));
         return "workflow";
     }
 
-    // ── Add node ──────────────────────────────────────────────────────────────
-
-    @PostMapping("/ui/workflows/{id}/nodes")
-    public String addNode(@PathVariable String id,
-                          @RequestParam String nodeId,
-                          @RequestParam NodeType type,
-                          @RequestParam(defaultValue = "{}") String config,
-                          RedirectAttributes ra) {
-        try {
-            Map<String, Object> configMap = objectMapper.readValue(
-                    config.isBlank() ? "{}" : config,
-                    new TypeReference<>() {});
-            AddNodeRequest req = new AddNodeRequest();
-            req.setNodeId(nodeId);
-            req.setType(type);
-            req.setConfig(configMap);
-            workflowService.addNode(id, req);
-        } catch (Exception e) {
-            ra.addFlashAttribute("error", "Add node failed: " + e.getMessage());
-        }
-        return "redirect:/ui/workflows/" + id;
+    @PostMapping("/workflows/{id}/run")
+    public String run(@PathVariable String id, Model model) {
+        model.addAttribute("workflow", service.findById(id));
+        model.addAttribute("result", service.execute(id));
+        return "workflow";
     }
 
-    // ── Add connection ────────────────────────────────────────────────────────
-
-    @PostMapping("/ui/workflows/{id}/connections")
-    public String addConnection(@PathVariable String id,
-                                @RequestParam String sourceNodeId,
-                                @RequestParam String targetNodeId,
-                                @RequestParam(required = false) String conditionLabel,
-                                RedirectAttributes ra) {
+    @PostMapping("/workflows/{id}/edit")
+    public String edit(@PathVariable String id,
+                       @RequestParam String definition,
+                       RedirectAttributes ra) {
         try {
-            AddConnectionRequest req = new AddConnectionRequest();
-            req.setSourceNodeId(sourceNodeId);
-            req.setTargetNodeId(targetNodeId);
-            req.setConditionLabel(conditionLabel != null && conditionLabel.isBlank() ? null : conditionLabel);
-            workflowService.addConnection(id, req);
-        } catch (Exception e) {
-            ra.addFlashAttribute("error", "Add connection failed: " + e.getMessage());
-        }
-        return "redirect:/ui/workflows/" + id;
-    }
-
-    // ── Delete workflow ───────────────────────────────────────────────────────
-
-    @PostMapping("/ui/workflows/{id}/delete")
-    public String deleteWorkflow(@PathVariable String id, RedirectAttributes ra) {
-        try {
-            workflowService.deleteWorkflow(id);
+            Workflow workflow = service.findById(id);
+            workflow.setDefinition(definition);
+            service.save(workflow);
+            ra.addFlashAttribute("success", "Pipeline saved.");
         } catch (Exception e) {
             ra.addFlashAttribute("error", e.getMessage());
         }
+        return "redirect:/workflows/" + id;
+    }
+
+    @PostMapping("/workflows/{id}/delete")
+    public String delete(@PathVariable String id) {
+        service.delete(id);
         return "redirect:/";
-    }
-
-    // ── Delete node ───────────────────────────────────────────────────────────
-
-    @PostMapping("/ui/workflows/{id}/nodes/{nodeId}/delete")
-    public String deleteNode(@PathVariable String id,
-                             @PathVariable String nodeId,
-                             RedirectAttributes ra) {
-        try {
-            workflowService.deleteNode(id, nodeId);
-        } catch (Exception e) {
-            ra.addFlashAttribute("error", "Delete node failed: " + e.getMessage());
-        }
-        return "redirect:/ui/workflows/" + id;
-    }
-
-    // ── Run page ──────────────────────────────────────────────────────────────
-
-    @GetMapping("/ui/workflows/{id}/run")
-    public String runPage(@PathVariable String id, Model model) {
-        model.addAttribute("workflow", workflowService.getWorkflow(id));
-        return "run";
-    }
-
-    @PostMapping("/ui/workflows/{id}/run")
-    public String runWorkflow(@PathVariable String id,
-                              @RequestParam(defaultValue = "") String contextData,
-                              Model model) {
-        WorkflowContext ctx = parseContext(contextData);
-        ExecutionResult result = executionService.executeWorkflow(id, ctx);
-        model.addAttribute("workflow", workflowService.getWorkflow(id));
-        model.addAttribute("result", result);
-        model.addAttribute("contextData", contextData);
-        return "run";
-    }
-
-    // ── Helpers ───────────────────────────────────────────────────────────────
-
-    /**
-     * Parses a simple key=value block (one entry per line) into a WorkflowContext.
-     * Blank lines and lines without '=' are skipped.
-     */
-    private WorkflowContext parseContext(String raw) {
-        WorkflowContext ctx = new WorkflowContext();
-        if (raw == null || raw.isBlank()) return ctx;
-        for (String line : raw.split("\\R")) {
-            int eq = line.indexOf('=');
-            if (eq > 0) {
-                String key = line.substring(0, eq).trim();
-                String val = line.substring(eq + 1).trim();
-                ctx.set(key, val);
-            }
-        }
-        return ctx;
-    }
-
-    @ExceptionHandler(IllegalArgumentException.class)
-    public String handleError(IllegalArgumentException ex, Model model) {
-        model.addAttribute("error", ex.getMessage());
-        model.addAttribute("workflows", workflowService.getAllWorkflows());
-        return "index";
     }
 }

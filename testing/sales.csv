@@ -1,0 +1,16 @@
+customer,region,product,amount,quantity
+Alice,North,Laptop,1500,1
+Bob,South,Mouse,25,3
+Carol,North,Keyboard,80,2
+Dave,East,Laptop,1200,1
+Eve,South,Monitor,350,1
+Frank,East,Mouse,25,5
+Grace,North,Monitor,400,2
+Hank,West,Keyboard,90,1
+Iris,South,Laptop,1800,1
+Jack,West,Mouse,25,10
+Karen,East,Monitor,320,1
+Leo,North,Laptop,2000,1
+Mia,West,Keyboard,75,3
+Nina,South,Monitor,410,1
+Oscar,East,Laptop,950,1

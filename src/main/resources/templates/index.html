@@ -2,47 +2,34 @@
 <html xmlns:th="http://www.thymeleaf.org" lang="en">
 <head>
   <meta charset="UTF-8"/>
-  <title>FlowState</title>
+  <title>FlowState — ETL Orchestrator</title>
   <style th:replace="~{fragments/style :: css}"></style>
 </head>
 <body>
 
 <header>
   <a href="/" class="brand">FlowState</a>
+  <span class="breadcrumb">ETL Workflow Orchestrator</span>
 </header>
 
 <main>
-  <h1>Workflows</h1>
 
+  <!-- ── Alerts ── -->
   <div th:if="${error}" class="alert alert-error" th:text="${error}"></div>
 
+  <!-- ── Existing Workflows ── -->
   <section class="card">
-    <h2>Create Workflow</h2>
-    <form method="post" action="/ui/workflows" class="inline-form">
-      <input type="text" name="name" placeholder="Workflow name" required/>
-      <button type="submit">Create</button>
-    </form>
-  </section>
-
-  <section class="card">
-    <h2>All Workflows</h2>
-    <p th:if="${#lists.isEmpty(workflows)}" class="muted">No workflows yet. Create one above.</p>
+    <h2>Workflows</h2>
+    <p th:if="${#lists.isEmpty(workflows)}" class="muted">No workflows yet — create one below.</p>
     <table th:if="${!#lists.isEmpty(workflows)}">
-      <thead>
-        <tr><th>Name</th><th>ID</th><th></th></tr>
-      </thead>
+      <thead><tr><th>Name</th><th>ID</th><th></th></tr></thead>
       <tbody>
         <tr th:each="wf : ${workflows}">
-          <td th:text="${wf.name}"></td>
+          <td><a th:href="@{/workflows/{id}(id=${wf.id})}" th:text="${wf.name}"></a></td>
           <td class="muted small" th:text="${wf.id}"></td>
           <td>
-            <a th:href="@{/ui/workflows/{id}(id=${wf.id})}">View</a>
-            &nbsp;
-            <a th:href="@{/ui/workflows/{id}/run(id=${wf.id})}">Run</a>
-            &nbsp;
-            <form th:action="@{/ui/workflows/{id}/delete(id=${wf.id})}" method="post"
-                  style="display:inline"
-                  onsubmit="return confirm('Delete workflow \'' + /*[[${wf.name}]]*/ '' + '\'?')">
+            <form th:action="@{/workflows/{id}/delete(id=${wf.id})}" method="post"
+                  style="display:inline" onsubmit="return confirm('Delete this workflow?')">
               <button type="submit" class="btn-danger">Delete</button>
             </form>
           </td>
@@ -50,7 +37,350 @@
       </tbody>
     </table>
   </section>
+
+  <!-- ── Create Workflow ── -->
+  <section class="card">
+    <h2>Create Workflow</h2>
+
+    <div class="form-group" style="max-width:360px; margin-bottom:20px;">
+      <label>Workflow name</label>
+      <input type="text" id="wf-name" placeholder="e.g. Sales ETL Pipeline" oninput="syncJsonFromBuilder()">
+    </div>
+
+    <div class="builder-layout">
+
+      <!-- Left: step builder -->
+      <div>
+        <div class="flex-gap" style="margin-bottom:12px;">
+          <strong style="font-size:0.9rem;">Pipeline Steps</strong>
+          <button type="button" onclick="addStep()" style="padding:5px 12px; font-size:0.8rem;">+ Add Step</button>
+        </div>
+
+        <div id="steps-container"></div>
+
+        <p id="no-steps-hint" class="muted small" style="margin-top:4px;">Add at least one step to build a pipeline.</p>
+
+        <div style="margin-top:16px;">
+          <button type="button" onclick="submitCreate()" class="btn-green">Create Workflow</button>
+        </div>
+      </div>
+
+      <!-- Right: live JSON preview -->
+      <div class="json-panel">
+        <div class="flex-gap" style="margin-bottom:6px;">
+          <strong style="font-size:0.82rem; color:#555;">JSON Definition</strong>
+          <span class="muted small">(editable)</span>
+        </div>
+        <div id="json-error" class="json-error">⚠ Invalid JSON</div>
+        <textarea id="json-preview" spellcheck="false" oninput="onJsonChange()"></textarea>
+
+        <!-- Hidden form for submission -->
+        <form id="create-form" action="/workflows" method="post" style="display:none">
+          <input type="hidden" name="name"       id="form-name">
+          <input type="hidden" name="definition" id="form-definition">
+        </form>
+      </div>
+
+    </div>
+  </section>
+
 </main>
+
+<script>
+// ─────────────────────────────────────────────────────────
+// Action metadata
+// ─────────────────────────────────────────────────────────
+const ACTIONS = ['read_csv', 'remove_nulls', 'filter', 'aggregate', 'save_output'];
+const ACTION_BADGE = {
+  read_csv: 'extract', remove_nulls: 'transform',
+  filter: 'transform', aggregate: 'transform', save_output: 'load'
+};
+
+let stepCount = 0;
+let syncing   = false;
+let jsonTimer = null;
+
+// ─────────────────────────────────────────────────────────
+// Add / remove steps
+// ─────────────────────────────────────────────────────────
+function addStep(data = {}) {
+  stepCount++;
+  const row = buildStepRow(stepCount, data);
+  document.getElementById('steps-container').appendChild(row);
+  document.getElementById('no-steps-hint').style.display = 'none';
+  updateDepsUI();
+  syncJsonFromBuilder();
+}
+
+function removeStep(btn) {
+  btn.closest('.step-row').remove();
+  renumber();
+  updateDepsUI();
+  syncJsonFromBuilder();
+  if (!document.querySelector('.step-row')) {
+    document.getElementById('no-steps-hint').style.display = '';
+  }
+}
+
+function renumber() {
+  document.querySelectorAll('.step-row .step-label')
+    .forEach((el, i) => el.textContent = 'Step ' + (i + 1));
+}
+
+// ─────────────────────────────────────────────────────────
+// Build step row HTML
+// ─────────────────────────────────────────────────────────
+function buildStepRow(index, data = {}) {
+  const action = data.action || 'read_csv';
+  const div = document.createElement('div');
+  div.className = 'step-row';
+  div.innerHTML = `
+    <div class="step-row-header">
+      <span class="step-label">Step ${index}</span>
+      <button type="button" class="btn-remove" onclick="removeStep(this)" title="Remove step">✕</button>
+    </div>
+    <div class="form-row">
+      <div class="form-group" style="max-width:170px">
+        <label>Name</label>
+        <input type="text" class="step-name" value="${esc(data.name || '')}"
+               placeholder="e.g. extract" oninput="onBuilderChange()">
+      </div>
+      <div class="form-group" style="max-width:180px">
+        <label>Action</label>
+        <select class="step-action" onchange="onActionChange(this)">
+          ${ACTIONS.map(a =>
+            `<option value="${a}" ${action === a ? 'selected' : ''}>${a}</option>`
+          ).join('')}
+        </select>
+      </div>
+      <div class="form-group">
+        <label>Depends on</label>
+        <div class="dep-options"></div>
+      </div>
+    </div>
+    ${configSections(data)}
+  `;
+  showConfig(div, action);
+  // wire agg operation change
+  const aggOp = div.querySelector('.cfg-agg-op');
+  if (aggOp) aggOp.addEventListener('change', () => { toggleAggField(aggOp); onBuilderChange(); });
+  toggleAggField(div.querySelector('.cfg-agg-op'));
+  return div;
+}
+
+function configSections(d = {}) {
+  return `
+  <div class="cfg cfg-read_csv cfg-section">
+    <div class="form-group">
+      <label>File path</label>
+      <input type="text" class="cfg-file" value="${esc(d.file||'')}"
+             placeholder="/path/to/data.csv" oninput="onBuilderChange()">
+    </div>
+  </div>
+
+  <div class="cfg cfg-remove_nulls cfg-section" style="display:none">
+    <p class="cfg-hint">Removes every row that contains a blank or null value in any column.</p>
+  </div>
+
+  <div class="cfg cfg-filter cfg-section" style="display:none">
+    <div class="form-row">
+      <div class="form-group" style="max-width:160px">
+        <label>Field</label>
+        <input type="text" class="cfg-field" value="${esc(d.field||'')}" oninput="onBuilderChange()">
+      </div>
+      <div class="form-group" style="max-width:140px">
+        <label>Operator</label>
+        <select class="cfg-operator" onchange="onBuilderChange()">
+          ${['>','<','>=','<=','=','!=','contains'].map(op =>
+            `<option ${(d.operator||'>') === op ? 'selected':''}>${op}</option>`
+          ).join('')}
+        </select>
+      </div>
+      <div class="form-group" style="max-width:160px">
+        <label>Value</label>
+        <input type="text" class="cfg-value" value="${esc(d.value||'')}" oninput="onBuilderChange()">
+      </div>
+    </div>
+  </div>
+
+  <div class="cfg cfg-aggregate cfg-section" style="display:none">
+    <div class="form-row">
+      <div class="form-group" style="max-width:160px">
+        <label>Group by</label>
+        <input type="text" class="cfg-groupBy" value="${esc(d.groupBy||'')}" oninput="onBuilderChange()">
+      </div>
+      <div class="form-group" style="max-width:130px">
+        <label>Operation</label>
+        <select class="cfg-agg-op" onchange="onBuilderChange()">
+          ${['COUNT','SUM','AVG'].map(op =>
+            `<option ${(d.operation||'COUNT') === op ? 'selected':''}>${op}</option>`
+          ).join('')}
+        </select>
+      </div>
+      <div class="form-group cfg-agg-field-wrap" style="max-width:160px">
+        <label>Field</label>
+        <input type="text" class="cfg-agg-field" value="${esc(d.field||'')}" oninput="onBuilderChange()">
+      </div>
+    </div>
+  </div>
+
+  <div class="cfg cfg-save_output cfg-section" style="display:none">
+    <div class="form-row">
+      <div class="form-group">
+        <label>Table name</label>
+        <input type="text" class="cfg-table" value="${esc(d.table||'')}"
+               placeholder="etl_output" oninput="onBuilderChange()">
+      </div>
+      <div class="form-group">
+        <label>CSV output path <span class="muted">(optional)</span></label>
+        <input type="text" class="cfg-csv" value="${esc(d.csvFile||'')}"
+               placeholder="/tmp/output.csv" oninput="onBuilderChange()">
+      </div>
+    </div>
+  </div>`;
+}
+
+// ─────────────────────────────────────────────────────────
+// Show / hide config for selected action
+// ─────────────────────────────────────────────────────────
+function showConfig(row, action) {
+  row.querySelectorAll('.cfg').forEach(el => el.style.display = 'none');
+  const target = row.querySelector('.cfg-' + action);
+  if (target) target.style.display = '';
+}
+
+function onActionChange(select) {
+  showConfig(select.closest('.step-row'), select.value);
+  onBuilderChange();
+}
+
+function toggleAggField(select) {
+  if (!select) return;
+  const wrap = select.closest('.step-row').querySelector('.cfg-agg-field-wrap');
+  if (wrap) wrap.style.display = (select.value === 'SUM' || select.value === 'AVG') ? '' : 'none';
+}
+
+// ─────────────────────────────────────────────────────────
+// Depends-on checkboxes
+// ─────────────────────────────────────────────────────────
+function updateDepsUI() {
+  const rows = [...document.querySelectorAll('.step-row')];
+  rows.forEach((row, i) => {
+    const container = row.querySelector('.dep-options');
+    const checked   = new Set([...container.querySelectorAll('input:checked')].map(cb => cb.value));
+    container.innerHTML = '';
+    let any = false;
+    for (let j = 0; j < i; j++) {
+      const name = rows[j].querySelector('.step-name').value.trim();
+      if (!name) continue;
+      any = true;
+      const lbl = document.createElement('label');
+      lbl.className = 'dep-label';
+      lbl.innerHTML = `<input type="checkbox" value="${esc(name)}" ${checked.has(name)?'checked':''} onchange="onBuilderChange()"> ${esc(name)}`;
+      container.appendChild(lbl);
+    }
+    if (!any) container.innerHTML = '<span class="muted small">—</span>';
+  });
+}
+
+// ─────────────────────────────────────────────────────────
+// Sync: builder → JSON
+// ─────────────────────────────────────────────────────────
+function onBuilderChange() {
+  updateDepsUI();
+  syncJsonFromBuilder();
+}
+
+function syncJsonFromBuilder() {
+  if (syncing) return;
+  syncing = true;
+  const steps = [...document.querySelectorAll('.step-row')].map(rowToStep);
+  const def = { input: {}, steps };
+  document.getElementById('json-preview').value = JSON.stringify(def, null, 2);
+  syncing = false;
+}
+
+function rowToStep(row) {
+  const name   = row.querySelector('.step-name').value.trim();
+  const action = row.querySelector('.step-action').value;
+  const deps   = [...row.querySelectorAll('.dep-options input:checked')].map(cb => cb.value);
+  const step   = { name, action };
+  if (deps.length) step.depends_on = deps;
+  if (action === 'read_csv') {
+    const f = row.querySelector('.cfg-file').value.trim();
+    if (f) step.file = f;
+  } else if (action === 'filter') {
+    step.field    = row.querySelector('.cfg-field').value.trim();
+    step.operator = row.querySelector('.cfg-operator').value;
+    step.value    = row.querySelector('.cfg-value').value.trim();
+  } else if (action === 'aggregate') {
+    step.groupBy   = row.querySelector('.cfg-groupBy').value.trim();
+    step.operation = row.querySelector('.cfg-agg-op').value;
+    const fld      = row.querySelector('.cfg-agg-field').value.trim();
+    if (fld) step.field = fld;
+  } else if (action === 'save_output') {
+    const t = row.querySelector('.cfg-table').value.trim();
+    const c = row.querySelector('.cfg-csv').value.trim();
+    if (t) step.table   = t;
+    if (c) step.csvFile = c;
+  }
+  return step;
+}
+
+// ─────────────────────────────────────────────────────────
+// Sync: JSON → builder (debounced, 400ms)
+// ─────────────────────────────────────────────────────────
+function onJsonChange() {
+  clearTimeout(jsonTimer);
+  jsonTimer = setTimeout(syncBuilderFromJson, 400);
+}
+
+function syncBuilderFromJson() {
+  if (syncing) return;
+  const raw = document.getElementById('json-preview').value;
+  try {
+    const def = JSON.parse(raw);
+    syncing = true;
+    document.getElementById('steps-container').innerHTML = '';
+    stepCount = 0;
+    document.getElementById('json-error').style.display = 'none';
+    (def.steps || []).forEach(s => {
+      stepCount++;
+      document.getElementById('steps-container').appendChild(buildStepRow(stepCount, s));
+    });
+    document.getElementById('no-steps-hint').style.display =
+      document.querySelector('.step-row') ? 'none' : '';
+    updateDepsUI();
+    syncing = false;
+  } catch(e) {
+    document.getElementById('json-error').style.display = '';
+  }
+}
+
+// ─────────────────────────────────────────────────────────
+// Submit
+// ─────────────────────────────────────────────────────────
+function submitCreate() {
+  const name = document.getElementById('wf-name').value.trim();
+  if (!name) { alert('Enter a workflow name.'); return; }
+  const def  = document.getElementById('json-preview').value.trim();
+  if (!def)  { alert('Add at least one step.'); return; }
+  try { JSON.parse(def); } catch(e) { alert('JSON is invalid — fix it before saving.'); return; }
+  document.getElementById('form-name').value       = name;
+  document.getElementById('form-definition').value = def;
+  document.getElementById('create-form').submit();
+}
+
+// ─────────────────────────────────────────────────────────
+// Helpers
+// ─────────────────────────────────────────────────────────
+function esc(str) {
+  return String(str).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+}
+
+// Seed one step on load
+addStep({ name: 'extract', action: 'read_csv' });
+</script>
 
 </body>
 </html>
