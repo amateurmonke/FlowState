@@ -9,9 +9,12 @@ import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.io.FileWriter;
 import java.io.PrintWriter;
+import java.util.ArrayList;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * Load step — inserts the dataset into a MySQL table AND writes a CSV file.
@@ -37,11 +40,87 @@ public class SaveOutputStep implements Step {
     @Override
     public StepResult execute(WorkflowContext context, Map<String, Object> config) {
         Object raw = context.get("dataset");
-        if (!(raw instanceof List)) {
-            return new StepResult(false, "No dataset in context");
+        if (raw instanceof Stream) {
+            return saveStream((Stream<Map<String, String>>) raw, config);
+        }
+        if (raw instanceof List) {
+            return saveList((List<Map<String, String>>) raw, config);
+        }
+        return new StepResult(false, "No dataset in context");
+    }
+
+    private StepResult saveStream(Stream<Map<String, String>> stream, Map<String, Object> config) {
+        String table = (String) config.getOrDefault("table", "etl_output");
+        if (!table.matches("[a-zA-Z_][a-zA-Z0-9_]*")) {
+            stream.close();
+            return new StepResult(false, "Invalid table name: " + table);
         }
 
-        List<Map<String, String>> data = (List<Map<String, String>>) raw;
+        String defaultCsvPath = System.getProperty("java.io.tmpdir") + "/" + table + ".csv";
+        String csvPath = (String) config.getOrDefault("csvFile", defaultCsvPath);
+
+        long rowCount = 0;
+        String csvResult;
+        String[] sqlHolder = {null};
+        List<String>[] colsHolder = new List[1];
+
+        try (stream; PrintWriter writer = new PrintWriter(new FileWriter(csvPath))) {
+            Iterator<Map<String, String>> it = stream.iterator();
+
+            if (!it.hasNext()) {
+                return new StepResult(true, "Dataset is empty — nothing to save");
+            }
+
+            // First row — derive schema and create table
+            Map<String, String> firstRow = it.next();
+            List<String> cols = List.copyOf(firstRow.keySet());
+            colsHolder[0] = cols;
+
+            String ddl = "CREATE TABLE IF NOT EXISTS `" + table + "` ("
+                    + cols.stream().map(c -> "`" + c + "` VARCHAR(255)").collect(Collectors.joining(", "))
+                    + ")";
+            jdbc.execute(ddl);
+
+            sqlHolder[0] = "INSERT INTO `" + table + "` ("
+                    + cols.stream().map(c -> "`" + c + "`").collect(Collectors.joining(", "))
+                    + ") VALUES ("
+                    + cols.stream().map(c -> "?").collect(Collectors.joining(", "))
+                    + ")";
+
+            writer.println(String.join(",", cols));
+
+            // Process rows — batch SQL inserts every 500 rows
+            List<Object[]> batch = new ArrayList<>();
+            batch.add(cols.stream().map(firstRow::get).toArray());
+            writer.println(cols.stream().map(firstRow::get).collect(Collectors.joining(",")));
+            rowCount++;
+
+            while (it.hasNext()) {
+                Map<String, String> row = it.next();
+                batch.add(cols.stream().map(row::get).toArray());
+                writer.println(cols.stream().map(row::get).collect(Collectors.joining(",")));
+                rowCount++;
+                if (batch.size() >= 500) {
+                    jdbc.batchUpdate(sqlHolder[0], batch);
+                    batch.clear();
+                }
+            }
+            if (!batch.isEmpty()) {
+                jdbc.batchUpdate(sqlHolder[0], batch);
+            }
+
+            csvResult = "CSV → " + csvPath;
+            log.info("Wrote {} rows to CSV: {}", rowCount, csvPath);
+        } catch (Exception e) {
+            csvResult = "CSV write failed: " + e.getMessage();
+            log.warn("CSV write failed: {}", e.getMessage());
+        }
+
+        log.info("Saved {} rows to SQL table '{}'", rowCount, table);
+        return new StepResult(true, "Saved " + rowCount + " rows — SQL table '" + table + "', " + csvResult);
+    }
+
+    private StepResult saveList(List<Map<String, String>> data, Map<String, Object> config) {
         if (data.isEmpty()) {
             return new StepResult(true, "Dataset is empty — nothing to save");
         }
@@ -64,8 +143,17 @@ public class SaveOutputStep implements Step {
                 + ") VALUES ("
                 + cols.stream().map(c -> "?").collect(Collectors.joining(", "))
                 + ")";
+
+        List<Object[]> batch = new ArrayList<>();
         for (Map<String, String> row : data) {
-            jdbc.update(sql, cols.stream().map(row::get).toArray());
+            batch.add(cols.stream().map(row::get).toArray());
+            if (batch.size() >= 500) {
+                jdbc.batchUpdate(sql, batch);
+                batch.clear();
+            }
+        }
+        if (!batch.isEmpty()) {
+            jdbc.batchUpdate(sql, batch);
         }
 
         // ── CSV ───────────────────────────────────────────────────────────────

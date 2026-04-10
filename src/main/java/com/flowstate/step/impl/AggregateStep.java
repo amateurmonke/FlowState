@@ -8,6 +8,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Stream;
 
 /**
  * Transform step — groups rows by a column and computes an aggregate.
@@ -23,11 +24,10 @@ public class AggregateStep implements Step {
     @Override
     public StepResult execute(WorkflowContext context, Map<String, Object> config) {
         Object raw = context.get("dataset");
-        if (!(raw instanceof List)) {
+        if (!(raw instanceof Stream) && !(raw instanceof List)) {
             return new StepResult(false, "No dataset in context");
         }
 
-        List<Map<String, String>> data = (List<Map<String, String>>) raw;
         String groupBy = (String) config.get("groupBy");
         String op = ((String) config.getOrDefault("operation", "COUNT")).toUpperCase();
         String field = (String) config.get("field");
@@ -39,23 +39,31 @@ public class AggregateStep implements Step {
             return new StepResult(false, "Aggregate " + op + " requires 'field' in config");
         }
 
-        // Group rows
-        Map<String, List<Map<String, String>>> groups = new LinkedHashMap<>();
-        for (Map<String, String> row : data) {
-            groups.computeIfAbsent(row.getOrDefault(groupBy, ""), k -> new ArrayList<>()).add(row);
+        // Accumulate running sum+count per group — never stores original rows
+        // acc[0] = sum, acc[1] = count
+        Map<String, double[]> accumulators = new LinkedHashMap<>();
+        Stream<Map<String, String>> stream = raw instanceof Stream
+                ? (Stream<Map<String, String>>) raw
+                : ((List<Map<String, String>>) raw).stream();
+
+        try (stream) {
+            stream.forEach(row -> {
+                String key = row.getOrDefault(groupBy, "");
+                double[] acc = accumulators.computeIfAbsent(key, k -> new double[]{0.0, 0.0});
+                acc[1]++;
+                if (field != null) acc[0] += parseNum(row.get(field));
+            });
         }
 
-        // Compute aggregate per group
         List<Map<String, String>> result = new ArrayList<>();
-        for (var entry : groups.entrySet()) {
+        for (var entry : accumulators.entrySet()) {
             Map<String, String> outRow = new LinkedHashMap<>();
             outRow.put(groupBy, entry.getKey());
+            double[] acc = entry.getValue();
             outRow.put(op.toLowerCase(), switch (op) {
-                case "SUM" -> formatNum(entry.getValue().stream()
-                        .mapToDouble(r -> parseNum(r.get(field))).sum());
-                case "AVG" -> formatNum(entry.getValue().stream()
-                        .mapToDouble(r -> parseNum(r.get(field))).average().orElse(0));
-                default    -> String.valueOf(entry.getValue().size()); // COUNT
+                case "SUM" -> formatNum(acc[0]);
+                case "AVG" -> formatNum(acc[1] > 0 ? acc[0] / acc[1] : 0);
+                default    -> String.valueOf((long) acc[1]); // COUNT
             });
             result.add(outRow);
         }

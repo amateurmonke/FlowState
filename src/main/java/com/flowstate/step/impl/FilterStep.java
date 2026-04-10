@@ -6,6 +6,7 @@ import com.flowstate.step.Step;
 
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Stream;
 
 /**
  * Transform step — filters rows by a field condition.
@@ -21,9 +22,6 @@ public class FilterStep implements Step {
     @Override
     public StepResult execute(WorkflowContext context, Map<String, Object> config) {
         Object raw = context.get("dataset");
-        if (!(raw instanceof List)) {
-            return new StepResult(false, "No dataset in context");
-        }
 
         String field = (String) config.get("field");
         String operator = (String) config.get("operator");
@@ -31,6 +29,17 @@ public class FilterStep implements Step {
 
         if (field == null || operator == null) {
             return new StepResult(false, "Filter requires 'field', 'operator', and 'value' in config");
+        }
+
+        if (raw instanceof Stream) {
+            Stream<Map<String, String>> stream = (Stream<Map<String, String>>) raw;
+            context.set("dataset",
+                    stream.filter(row -> compare(row.getOrDefault(field, ""), operator, value)));
+            return new StepResult(true, "Filter staged (streaming): " + field + " " + operator + " " + value);
+        }
+
+        if (!(raw instanceof List)) {
+            return new StepResult(false, "No dataset in context");
         }
 
         List<Map<String, String>> data = (List<Map<String, String>>) raw;
