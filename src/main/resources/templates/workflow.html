@@ -10,6 +10,15 @@
 <header>
   <a href="/" class="brand">FlowState</a>
   <span class="breadcrumb"> / <a href="/">Workflows</a> / <span th:text="${workflow.name}"></span></span>
+  <span style="margin-left:auto; font-size:0.82rem;">
+    <span th:if="${isAdmin}">
+      <span class="muted">Logged in as </span><strong>Admin</strong>
+      &nbsp;·&nbsp;<a href="/logout">Logout</a>
+    </span>
+    <span th:unless="${isAdmin}">
+      <a href="/login">Admin Login</a>
+    </span>
+  </span>
 </header>
 
 <main>
@@ -25,17 +34,17 @@
       <form th:action="@{/workflows/{id}/run(id=${workflow.id})}" method="post">
         <button type="submit" class="btn-green">▶ Run Pipeline</button>
       </form>
-      <form th:action="@{/workflows/{id}/delete(id=${workflow.id})}" method="post"
+      <form th:if="${isAdmin}" th:action="@{/workflows/{id}/delete(id=${workflow.id})}" method="post"
             onsubmit="return confirm('Delete this workflow?')">
         <button type="submit" class="btn-danger">Delete</button>
       </form>
     </div>
   </div>
 
-  <!-- ── Mode toggle ── -->
+  <!-- ── Mode toggle (Edit only visible to admin) ── -->
   <div class="mode-toggle">
     <button id="btn-view" class="active" onclick="setMode('view')">View Pipeline</button>
-    <button id="btn-edit" onclick="setMode('edit')">Edit</button>
+    <button th:if="${isAdmin}" id="btn-edit" onclick="setMode('edit')">Edit</button>
   </div>
 
   <!-- ══════════════════════════════════════════════════════
