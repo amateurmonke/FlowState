@@ -10,6 +10,15 @@
 <header>
   <a href="/" class="brand">FlowState</a>
   <span class="breadcrumb">ETL Workflow Orchestrator</span>
+  <span style="margin-left:auto; font-size:0.82rem;">
+    <span th:if="${isAdmin}">
+      <span class="muted">Logged in as </span><strong>Admin</strong>
+      &nbsp;·&nbsp;<a href="/logout">Logout</a>
+    </span>
+    <span th:unless="${isAdmin}">
+      <a href="/login">Admin Login</a>
+    </span>
+  </span>
 </header>
 
 <main>
@@ -20,14 +29,14 @@
   <!-- ── Existing Workflows ── -->
   <section class="card">
     <h2>Workflows</h2>
-    <p th:if="${#lists.isEmpty(workflows)}" class="muted">No workflows yet — create one below.</p>
+    <p th:if="${#lists.isEmpty(workflows)}" class="muted">No workflows yet — login as admin to create one.</p>
     <table th:if="${!#lists.isEmpty(workflows)}">
-      <thead><tr><th>Name</th><th>ID</th><th></th></tr></thead>
+      <thead><tr><th>Name</th><th>ID</th><th th:if="${isAdmin}"></th></tr></thead>
       <tbody>
         <tr th:each="wf : ${workflows}">
           <td><a th:href="@{/workflows/{id}(id=${wf.id})}" th:text="${wf.name}"></a></td>
           <td class="muted small" th:text="${wf.id}"></td>
-          <td>
+          <td th:if="${isAdmin}">
             <form th:action="@{/workflows/{id}/delete(id=${wf.id})}" method="post"
                   style="display:inline" onsubmit="return confirm('Delete this workflow?')">
               <button type="submit" class="btn-danger">Delete</button>
@@ -38,8 +47,8 @@
     </table>
   </section>
 
-  <!-- ── Create Workflow ── -->
-  <section class="card">
+  <!-- ── Create Workflow (admin only) ── -->
+  <section class="card" th:if="${isAdmin}">
     <h2>Create Workflow</h2>
 
     <div class="form-group" style="max-width:360px; margin-bottom:20px;">
@@ -84,9 +93,16 @@
     </div>
   </section>
 
+  <!-- ── Not admin: prompt ── -->
+  <section class="card" th:unless="${isAdmin}">
+    <p class="muted" style="text-align:center; padding: 10px 0;">
+      <a href="/login">Login as Admin</a> to create new workflows.
+    </p>
+  </section>
+
 </main>
 
-<script>
+<script th:if="${isAdmin}">
 // ─────────────────────────────────────────────────────────
 // Action metadata
 // ─────────────────────────────────────────────────────────
@@ -161,7 +177,6 @@ function buildStepRow(index, data = {}) {
     ${configSections(data)}
   `;
   showConfig(div, action);
-  // wire agg operation change
   const aggOp = div.querySelector('.cfg-agg-op');
   if (aggOp) aggOp.addEventListener('change', () => { toggleAggField(aggOp); onBuilderChange(); });
   toggleAggField(div.querySelector('.cfg-agg-op'));

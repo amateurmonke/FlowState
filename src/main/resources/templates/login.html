@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org" lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <title>Admin Login — FlowState</title>
+  <style th:replace="~{fragments/style :: css}"></style>
+</head>
+<body>
+
+<header>
+  <a href="/" class="brand">FlowState</a>
+  <span class="breadcrumb">Admin Login</span>
+</header>
+
+<main>
+  <div style="max-width: 360px; margin: 60px auto;">
+    <div class="card">
+      <h2 style="margin-bottom: 6px;">Admin Access</h2>
+      <p class="muted small" style="margin-bottom: 20px;">
+        Enter the admin password to create, edit, or delete workflows.
+      </p>
+
+      <div th:if="${error}" class="alert alert-error" th:text="${error}"></div>
+
+      <form th:action="@{/login}" method="post">
+        <input type="hidden" name="next" th:value="${next}"/>
+        <div class="form-group" style="margin-bottom: 16px;">
+          <label>Password</label>
+          <input type="password" name="password" autofocus placeholder="Enter admin password"/>
+        </div>
+        <button type="submit" class="btn-green" style="width: 100%;">Login as Admin</button>
+      </form>
+
+      <p style="margin-top: 14px; text-align: center;">
+        <a href="/" class="muted small">← Back to Workflows</a>
+      </p>
+    </div>
+  </div>
+</main>
+
+</body>
+</html>
